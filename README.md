@@ -12,6 +12,8 @@ This repository contains a critical review and a humanized revision of the resea
 | `paper/X-AgentDeconflict_Humanized_Revision.md` | Full revised manuscript with natural academic prose |
 | `paper/REVISION_CHANGELOG.md` | Summary of voice and content fixes |
 | `paper/LIVE_EXPERIMENT_COMPARISON.md` | Live demo check vs paper tables (`https://agent-deconflict.replit.app`) |
+| `paper/X-AgentDeconflict_Conversational_Rewrite.md` | Full paper rewrite in natural, conversational voice |
+| `paper/VOICE_REWRITE_SAMPLES.md` | Before/after voice samples |
 
 Source PDF (uploaded for review):  
 `X-AgentDeconflict_An_Explainable_Agentic_AI_Framework_for_Safety-Critical_Multi-Agent_UAV_Airspace_Deconfliction_91b4.pdf`
