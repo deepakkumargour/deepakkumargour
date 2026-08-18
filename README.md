@@ -12,7 +12,9 @@ This repository does **not** contain fabricated experimental results. Result tab
 
 ## Layout
 
-- `manuscript/X-AgentDeconflict.tex` — submission manuscript
+- `manuscript/X-AgentDeconflict_Springer_JIRS.docx` — **Word (.docx) manuscript** formatted for JIRS (Times New Roman, 1.5 line spacing, A4, numbered Springer references, required statements)
+- `manuscript/build_springer_docx.py` — regenerates the Word file
+- `manuscript/X-AgentDeconflict.tex` — LaTeX source
 - `manuscript/references.bib` — bibliography (publisher-verified where DOIs exist)
 - `manuscript/REVIEWER_REPORT.md` — pre-submission reviewer-style checklist
 - `manuscript/figures/` — architecture schematics
