@@ -1,0 +1,593 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{times}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{multirow}
+\usepackage{setspace}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{natbib}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{setspace}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+\onehalfspacing
+\bibliographystyle{unsrt}
+
+\title{\textbf{X-AgentDeconflict: An Explainable Agentic Multi-Agent Framework\\with Belief-Aware Safety Shielding for UAV Airspace Deconfliction}}
+
+\author{
+Deepak Kumar Gour\\
+Independent Researcher\\
+\texttt{deepakkumargour@gmail.com}
+}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+\noindent\textit{Target journal:} Journal of Intelligent \& Robotic Systems (Springer Nature), Categories (1) Artificial Intelligence / planning / explanation and (5) Intelligent systems / robot motion planning. This manuscript follows the journal's numbered reference style, 150--250 word abstract, and required statements. It is a \textbf{methodological and experimental-protocol} paper: architecture, mathematics, algorithms, and evaluation design are specified in full; a completed multi-seed MARL campaign with AirSim/ROS is \textbf{not} reported here, and no numerical performance claims are made.
+
+\begin{abstract}
+Low-altitude unmanned aerial vehicle (UAV) operations are expanding in logistics, inspection, and urban air mobility, producing dense, time-varying traffic in which pairwise conflicts must be resolved under partial observability and imperfect communication. Geometric, optimization, and rule-based deconfliction methods scale poorly when trajectories, priorities, and information quality change faster than a static plan. Multi-agent reinforcement learning (MARL) can adapt, but the resulting policies are difficult to verify, explain, or override in safety-critical airspace. This paper proposes \textbf{X-AgentDeconflict}, an explainable agentic architecture, and the \textbf{Explainable Safety-Aware Agentic MARL Deconfliction} algorithm (ESAM-D). Each UAV implements a perception--belief--reasoning--planning--action loop. A decentralized partially observable Markov decision process (Dec-POMDP) is solved with centralized-training, decentralized-execution MARL; a runtime safety shield filters actions that violate a minimum-separation constraint; a belief- and uncertainty-aware confidence score $C_i$ gates human intervention; and a causal/counterfactual explanation module emits operator-facing traces without requiring a second offline explainer at decision time. The paper states assumptions and constraints, defines multi-objective rewards and collision-risk metrics, specifies training and inference procedures with complexity, and details a reproducible evaluation protocol (scenarios, baselines, metrics, ablations, and statistics) for simulation environments such as a kinematic Dec-POMDP testbed, PettingZoo-style MARL APIs, and optional AirSim/ROS stacks. \textbf{No trained-policy performance numbers are reported.} The scientific contribution is a tightly coupled agentic, shielded, and explainable decision stack for tactical UAV deconfliction, together with an auditable experimental template.
+\end{abstract}
+
+\noindent\textbf{Keywords:} agentic AI; explainable reinforcement learning; multi-agent reinforcement learning; UAV airspace deconfliction; safe reinforcement learning; human-in-the-loop autonomy
+
+\section{Introduction}
+\label{sec:intro}
+
+Uncrewed aerial vehicles have moved from remotely piloted platforms to fleets that share low-altitude volumes with other aircraft, obstacles, and, increasingly, uncooperative traffic. Urban air mobility concepts, inspection corridors, and U-space / UAS traffic-management services all assume that many vehicles will operate beyond visual line of sight in airspace that is only partially structured \citep{boronat2023uspace,li2022cooperative}. The resulting traffic is not a sparse sequence of pairwise encounters: it is a multi-agent dynamical system with evolving goals, heterogeneous dynamics, and communication topologies that change with range and radio conditions.
+
+Conventional collision avoidance and deconfliction rest on geometry, potential fields, sampling-based planning, or explicit right-of-way rules \citep{khatib1986apf,fiorini1998vo,vandenberg2008rvo,vandenberg2011orca,hart1968astar,lavalle1998rrt,fox1997dwa}. These methods are interpretable and, under their modeling assumptions, locally effective. They become insufficient when (i)~the environment is non-stationary at the timescale of a maneuver, (ii)~traffic density produces coupled multi-conflict geometries, (iii)~communication dropouts and sensor noise yield partial observability, (iv)~mission objectives conflict with pure separation (time, energy, airspace rights), and (v)~predicted trajectories of neighbors are themselves closed-loop and therefore non-ballistic. Centralized U-space conflict servers can track large fleets, but they do not replace onboard tactical resolution when links fail or latency exceeds the time-to-collision (TTC) budget \citep{boronat2023uspace}. Decentralized rule sets scale, yet they encode limited foresight and struggle with singular geometries \citep{yang2024indepth,yang2025c3r}.
+
+Learning-based control addresses adaptivity. Deep Q-networks demonstrated high-dimensional value learning \citep{mnih2015human}; policy gradients and maximum-entropy actors stabilized continuous control \citep{lillicrap2016ddpg,schulman2017ppo,haarnoja2018sac}. In multi-agent settings, independent learners face non-stationarity. Centralized-training, decentralized-execution (CTDE) methods such as MADDPG, COMA, QMIX, and MAPPO mitigate that pathology by exposing a critic to joint information during training while restricting execution to local actors \citep{lowe2017maddpg,foerster2018coma,rashid2018qmix,yu2022mappo}. UAV-specific MARL has been applied to swarm coordination and separation \citep{zhang2026hgmarl,ali2026benchmark}. In parallel, \emph{agentic} aerial systems are described as closing a full perception--cognition--planning--action--feedback loop rather than mapping a single observation to a single control \citep{sapkota2025agentic}. That loop is the right abstraction for deconfliction: the agent must estimate others, project risk, select a maneuver, and update from outcome.
+
+Black-box policies remain a first-order obstacle to deployment in safety-critical aviation. Operators cannot reconstruct why an altitude change was selected; certifiers cannot map network weights to airworthiness arguments; and after an incident the decision is not auditable. Surveys of explainable reinforcement learning (XRL) document post-hoc attribution, policy simplification, and human-factors gaps \citep{heuillet2021xrl,puiutta2020xrl,bekkemoen2023xrl,gunning2019xai,miller2019explanation,langer2021xai}. UAV path-planning papers have applied feature attribution to single-agent deep RL \citep{he2021explainable,hickling2023robust,cetin2023dasc}, and recent work studies confidence and peer verification in multi-UAV teams \citep{chen2025trustworthy}. These lines rarely combine (a)~cooperative MARL deconfliction, (b)~hard runtime safety filtering, (c)~real-time causal and counterfactual traces tied to the executed (possibly shielded) action, and (d)~confidence-triggered human override in one closed loop.
+
+The research gap is therefore specific: \textbf{there is no integrated agentic MARL architecture in which tactical UAV deconfliction decisions are simultaneously learned, safety-filtered, belief-calibrated, explained at action time, and optionally overridden by a human under quantified uncertainty.} Existing MARL deconfliction papers typically omit operator-facing explanations or treat XAI as an offline analysis. Existing XRL-for-UAV papers typically omit multi-agent non-stationarity and runtime shields. Existing shielded RL papers typically omit aviation-specific encounter geometry and human-in-the-loop (HITL) gating. Existing HITL and trust papers typically omit a formally constrained safety layer on the same action that is explained.
+
+This paper introduces \textbf{X-AgentDeconflict}, a layered framework, and \textbf{ESAM-D}, its decision algorithm. The environment layer models UAVs, obstacles, weather/process noise, and a communication graph. The perception layer extracts pose, velocity, neighbors, and pairwise risk features. The belief layer maintains an action belief $B_i(a\mid o_i)$ and a scalar confidence $C_i$. The agentic layer proposes an action from a MARL policy. The safety layer implements a shield in the sense of \citet{alshiekh2018shield,konighofer2022online}: unsafe proposals are blocked or repaired using predicted separation. The explainability layer emits a structured trace (decision, reasons, confidence, counterfactual). The HITL layer raises an intervention flag when $C_i<\tau_h$. Execution returns a reward that can include an explanation-cost term so that verbosity is not unconstrained.
+
+The contributions are:
+\begin{enumerate}
+\item A hybrid agentic architecture that couples CTDE MARL with a formally stated separation shield and belief-based reasoning for tactical UAV deconfliction.
+\item A confidence functional $C_i$ combining belief entropy, communication quality, sensing noise, and predicted consistency, used both for explanations and for HITL gating.
+\item An action-time explanation scheme whose objects are the \emph{executed} actions (after shielding/override), including causal factors and a local counterfactual, rather than an unconstrained post-hoc surrogate of a frozen network.
+\item A HITL mechanism with an explicit threshold $\tau_h$, display content, and a defined effect of override on the subsequent agent state.
+\item A complete experimental protocol (scenarios, justified baselines, metrics, ablations, statistical plan) and a public kinematic simulator plus metric templates to support reproduction.
+\item An explicit non-claim: until a full training campaign and, where applicable, human-subject study are executed and reported, no numerical superiority over MAPPO, MADDPG, or rule-based deconfliction is asserted.
+\end{enumerate}
+
+Section~\ref{sec:rw} reviews related work. Sections~\ref{sec:problem}--\ref{sec:rq} state the problem, objectives, and questions. Sections~\ref{sec:arch}--\ref{sec:hitl} specify architecture, mathematics, ESAM-D, explanations, and HITL. Sections~\ref{sec:exp}--\ref{sec:stats} define experiments, baselines, metrics, ablations, result templates, and statistics. Sections~\ref{sec:disc}--\ref{sec:fw} discuss interpretation, validity, limitations, and future work. Section~\ref{sec:conc} concludes. Section~\ref{sec:figs} specifies figures; the appendix records reproducibility settings.
+
+\section{Related work}
+\label{sec:rw}
+
+\subsection{UAV airspace deconfliction}
+Geometric methods compute forbidden velocity sets. Velocity obstacles (VO) identify colliding constant-velocity commands \citep{fiorini1998vo}; reciprocal VO and ORCA restore oscillation-free multi-agent navigation under reciprocal assumptions \citep{vandenberg2008rvo,vandenberg2011orca}. Potential fields are computationally light but admit local minima \citep{khatib1986apf}. Sampling planners (RRT/RRT*) and graph search (A*) produce global paths when the world is known and slowly varying \citep{lavalle1998rrt,hart1968astar}. Dynamic window methods respect actuator limits for short-horizon avoidance \citep{fox1997dwa}. In low-altitude UAV traffic, recent work emphasizes decentralized onboard coordination with right-turn style consensus and classification of singular conflicts \citep{yang2024indepth,yang2025c3r}, cooperative detection under future communication (e.g., 6G-oriented architectures) \citep{li2022cooperative}, and centralized U-space conflict servers whose lookahead is finite \citep{boronat2023uspace}. These methods are the correct baselines for interpretability; they are not, by themselves, closed-loop learners under partial observability.
+
+\subsection{Reinforcement learning for UAV collision avoidance}
+Single-agent deep RL (DQN, PPO, SAC, DDPG) has been used for navigation and path planning \citep{mnih2015human,schulman2017ppo,haarnoja2018sac,lillicrap2016ddpg,he2021explainable}. Attribution and related XAI tools have been applied to UAV DRL to inspect feature relevance and to support adversarial-anomaly detection \citep{he2021explainable,hickling2023robust,cetin2023dasc}. These studies typically train one ego vehicle against scripted or weakly interactive traffic. They do not solve a cooperative Dec-POMDP among many learning UAVs, nor do they install a hard shield on the executed command.
+
+\subsection{Multi-agent reinforcement learning}
+Dec-POMDPs capture cooperative control under local observations; they are computationally hard in general \citep{bernstein2002decpomdp,oliehoek2016decpomdp}. CTDE is the dominant practical pattern \citep{lowe2017maddpg}. MADDPG conditions critics on joint actions \citep{lowe2017maddpg}; COMA uses a counterfactual baseline for credit assignment \citep{foerster2018coma}; QMIX factorizes joint values with a monotonic mixer \citep{rashid2018qmix}; MAPPO shows that carefully implemented PPO is a strong cooperative baseline \citep{yu2022mappo}. Hierarchical graph-attention MARL has recently been applied to heterogeneous UAV separation \citep{zhang2026hgmarl}. Swarm studies compare centralized, decentralized, and federated RL \citep{ali2026benchmark}. Open issues that matter for deconfliction remain: non-stationarity, communication, partial observability, and the mismatch between reward-shaped ``safety'' and hard constraints.
+
+\subsection{Agentic AI}
+Agentic UAV surveys distinguish reactive automation from systems that perceive, reason, plan, act, and adapt with goal persistence \citep{sapkota2025agentic}. In this paper, ``agentic'' is used in that systems sense: ESAM-D is not a single feed-forward policy call. It maintains beliefs, projects risk, queries a policy, applies a shield, verbalizes a trace, and may yield to a human---then writes the outcome into a replay buffer. That is a stronger claim than ``we trained MAPPO.'' It is also a weaker claim than large-language-model tool-using agents: no LLM is required at runtime in the specified controller.
+
+\subsection{Explainable AI}
+Model-level (intrinsic) explanations constrain the hypothesis class; post-hoc methods explain a trained black box. LIME and SHAP are canonical local attribution tools \citep{ribeiro2016lime,lundberg2017shap}. Counterfactuals answer ``what would have to change'' \citep{wachter2018cf}. Social-science accounts of explanation emphasize contrastive, selected causes \citep{miller2019explanation}. Stakeholder analyses warn that XAI must serve operators, not only researchers \citep{langer2021xai,gunning2019xai}. XRL surveys find a bias toward mimicking complex policies rather than designing transparent decision pipelines \citep{puiutta2020xrl,heuillet2021xrl,bekkemoen2023xrl}. Experiential explanations for RL generate human-interpretable narratives from trajectories \citep{alabdulkarim2025experiential}. For MARL deconfliction, attribution on raw pixels or states is insufficient if the \emph{safety-corrected} action differs from the policy sample; explanations must bind to $\sigma(a)$.
+
+\subsection{Safety-critical AI and shielded RL}
+Safe RL may shape rewards, constrain expected costs, or block actions \citep{garcia2015safe,altman1999cmdp,achiam2017cpo,alshiekh2018shield}. Constrained policy optimization approximately enforces cost limits during training \citep{achiam2017cpo}. Shielding uses a safety specification to filter actions online, including $k$-step online variants for large state spaces \citep{alshiekh2018shield,konighofer2022online}. In aviation, a shield cannot be a complete airworthiness case: the predictor inside the shield is a model. The correct scientific stance is \emph{runtime assurance relative to an explicit kinematic/separation model}, not an unbounded formal proof of the physical aircraft.
+
+\subsection{Human-in-the-loop autonomous systems}
+Shared autonomy and operator trust require that interventions be selective; flooding the operator destroys the value of automation. Confidence-aware override, explainable recommendations, and peer consistency checks appear in recent multi-UAV trust work \citep{chen2025trustworthy}. This paper uses $C_i$ as a scarce interrupt: the human is queried when the agent is epistemically weak, not on every tick.
+
+\subsection{Research gap}
+Table~\ref{tab:gap} compares representative studies. The intersection of MARL deconfliction, runtime shielding, action-time XAI, belief/confidence, and HITL remains sparsely populated. X-AgentDeconflict is positioned in that cell as an architecture and protocol, not as a completed bake-off.
+
+\begin{table}[t]
+\centering
+\caption{Critical comparison (selected, verified publications). Checkmarks denote that the cited paper substantially addresses the column, not that it solves the full X-AgentDeconflict problem.}
+\label{tab:gap}
+\scriptsize
+\begin{tabular}{@{}p{3.1cm}ccccccp{3.3cm}@{}}
+\toprule
+Study & Year & UAV/MA & MARL & XAI & Safety & HITL & Major limitation relative to this problem \\
+\midrule
+Fiorini \& Shiller & 1998 & MA geom. & -- & -- & geom. & -- & Constant-velocity VO; no learning \\
+van den Berg et al. & 2011 & MA & -- & -- & ORCA & -- & Reciprocity assumptions; no uncertainty learning \\
+Lowe et al. (MADDPG) & 2017 & MA & yes & -- & reward & -- & Not aviation-shielded or explained \\
+Rashid et al. (QMIX) & 2018 & MA & yes & -- & -- & -- & Value mixing; not UAV deconfliction \\
+Foerster et al. (COMA) & 2018 & MA & yes & CF credit & -- & -- & Counterfactual for \emph{credit}, not operator XAI \\
+Alshiekh et al. & 2018 & -- & RL & -- & shield & -- & Not multi-UAV airspace \\
+He et al. & 2021 & UAV & DRL & attr. & -- & -- & Single-agent planning \\
+Heuillet et al. & 2021 & -- & survey & yes & -- & -- & Survey, not a controller \\
+Boronat et al. & 2023 & UAV & -- & -- & U-space & -- & Central server; limited onboard agency \\
+Hickling et al. & 2023 & UAV & DRL & XRL & adv. & -- & Not cooperative MARL deconfliction \\
+{\c{C}}etin et al. & 2023 & UAV & DRL & yes & -- & -- & Explainability study, not shielded MARL \\
+Yang et al. & 2024 & UAV MA & -- & -- & rules & -- & Hand-designed coordination \\
+Chen \& Chu & 2025 & UAV MA & -- & conf. & robust & limited & Not MARL+shield deconfliction \\
+Yang et al. (C3R) & 2025 & UAV MA & -- & -- & class.+rules & -- & No learned policy / XAI loop \\
+Alabdulkarim et al. & 2025 & -- & RL & experiential & -- & human & Not UAV MARL \\
+Ali et al. & 2026 & UAV swarm & RL & -- & -- & -- & Benchmarking; not XAI/HITL \\
+Zhang et al. & 2026 & UAV swarm & MARL & -- & sep. & -- & No action-time causal HITL stack \\
+This work & -- & UAV MA & yes$^\dagger$ & yes & shield & yes & Full MARL numbers not yet reported \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\raggedright \footnotesize $^\dagger$Specified algorithmically; training campaign not included in this manuscript.\\}
+\end{table}
+
+\section{Problem statement}
+\label{sec:problem}
+
+\paragraph{Informal problem.}
+How can autonomous UAV agents make \emph{safe}, \emph{efficient}, \emph{coordinated}, and \emph{explainable} tactical deconfliction decisions in a dynamic, partially observable, communication-imperfect multi-agent airspace, while admitting meaningful human intervention when decision confidence is low?
+
+\paragraph{Formal problem.}
+Let $\mathcal{I}=\{1,\ldots,n\}$ be the set of UAV agents. Design a decentralized controller
+\[
+\Gamma_i:\; \mathcal{H}_i \mapsto (a_i,\, E_i,\, C_i,\, I_i)
+\]
+that, given the local history $\mathcal{H}_i$, outputs an action $a_i$, an explanation $E_i$, a confidence $C_i\in[0,1]$, and an intervention request $I_i\in\{0,1\}$, such that:
+\begin{enumerate}
+\item \textbf{(Safety)} Predicted pairwise distances satisfy $d_{ij}(t)\ge d_{\min}$ whenever the shield model is valid, and shield interventions are logged when the MARL proposal would violate it.
+\item \textbf{(Liveness / efficiency)} Agents progress toward assigned goals when safety allows.
+\item \textbf{(Coordination)} Joint behavior reduces unresolved multi-conflicts relative to independent reactive rules, subject to experimental confirmation in a future campaign.
+\item \textbf{(Explainability)} $E_i$ is a function of the same features that influenced $\sigma(a_i)$, produced within a latency budget $T_{\mathrm{xai}}$.
+\item \textbf{(HITL)} $I_i=1$ iff $C_i<\tau_h$ (or an equivalent calibrated rule), and an operator command, if issued, replaces $a_i$ for that step.
+\end{enumerate}
+
+\paragraph{Assumptions.}
+(A1) Discrete time with step $\Delta t$. (A2) Kinematic or simplified dynamic UAV model during shielding (double-integrator or constant-velocity prediction over a short horizon $H$). (A3) Neighbors within communication range $R_c$ may be dropped independently with probability $p_{\mathrm{loss}}$. (A4) Positions/velocities are observed with additive noise. (A5) Training may use a centralized critic; execution uses $o_i$ only. (A6) The human, when modeled, has a finite delay $T_h$ and may be simulated by a privileged heuristic in lieu of a user study. (A7) No wind-field identification is assumed unless added as a disturbance.
+
+\paragraph{Constraints.}
+Separation $d_{ij}\ge d_{\min}$; speed and climb limits; optional geofence; computational budget per $\Delta t$ on an embedded-class CPU/GPU; explanation length bounded; communication payload bounded.
+
+\section{Research objectives}
+\label{sec:obj}
+\begin{enumerate}
+\item \textbf{O1} Specify an agentic layered architecture (perception, belief, MARL, shield, XAI, HITL, execution) with explicit interfaces.
+\item \textbf{O2} Instantiate CTDE MARL (MAPPO as primary learner; MADDPG/independent PPO as alternatives) on a Dec-POMDP of tactical deconfliction.
+\item \textbf{O3} Define and implement $B_i$ and $C_i$ under sensor and communication uncertainty.
+\item \textbf{O4} Enforce a runtime separation shield $\sigma$ with logged repairs.
+\item \textbf{O5} Generate action-time causal and counterfactual explanations bound to $\sigma(a_i)$.
+\item \textbf{O6} Gate operator alerts with $\tau_h$ and define override semantics.
+\item \textbf{O7} Provide a reproducible evaluation protocol and open kinematic implementation; execute the full statistical campaign as a subsequent study.
+\end{enumerate}
+
+\section{Research questions}
+\label{sec:rq}
+\begin{itemize}
+\item \textbf{RQ1.} Does agentic MARL with a shield improve conflict resolution in dynamic multi-UAV scenes relative to independent MARL and to rule/ORCA-style baselines? (\emph{To be answered experimentally.})
+\item \textbf{RQ2.} Does belief/confidence modeling improve robustness under noise and packet loss relative to the same policy without $C_i$?
+\item \textbf{RQ3.} Can action-time explanations be generated within real-time budgets and remain faithful to shielded actions?
+\item \textbf{RQ4.} How does the full stack compare with MAPPO/MADDPG without XAI or shield (ablations)?
+\item \textbf{RQ5.} How does HITL at $C_i<\tau_h$ change safety, extra path length, and operator load (simulated or human)?
+\item \textbf{RQ6.} How do explanation completeness and consistency trade off against compute?
+\end{itemize}
+
+\section{Proposed system architecture}
+\label{sec:arch}
+
+Figure~\ref{fig:arch} summarizes X-AgentDeconflict.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig02_architecture.pdf}
+\caption{Overall X-AgentDeconflict architecture. Information flows from the environment through perception, belief, agentic MARL proposal, runtime shielding, explainability and optional human intervention, then execution and learning feedback.}
+\label{fig:arch}
+\end{figure}
+
+\paragraph{Environment layer.}
+UAVs with 3-D pose and velocity; static/dynamic obstacles; wind as process noise; a time-varying unit-disk communication graph of radius $R_c$. This layer is the source of ground-truth $s$ used only by the training critic and by evaluation oracles.
+
+\paragraph{Perception layer.}
+Each agent $i$ estimates $(x,y,z,v,\psi)$ (and optionally pitch/roll), detects neighbors $N_i$ inside sensing range, and computes pairwise features: range, bearing, relative velocity, TTC, and a well-clear residual $d_{ij}-d_{\min}$.
+
+\paragraph{Belief / uncertainty layer.}
+From $o_i$, the agent forms $B_i(a\mid o_i)$ (policy logits or a calibrated risk-to-action distribution) and $C_i=f(B_i,\text{noise},\text{comms},\text{prediction consistency})$.
+
+\paragraph{Agentic decision layer.}
+Reasoning: rank threats. Planning: short-horizon rollout of candidate maneuvers under the kinematic model. Policy: MARL actor $\pi_{\theta_i}(a\mid o_i)$. Action selection: sample or $\arg\max$.
+
+\paragraph{Safety layer.}
+For each candidate $a$, predict $\hat{d}_{ij}(\tau)$ for $\tau\le H\Delta t$. If $\min \hat{d}_{ij}<d_{\min}$, mark $a$ unsafe. The shield returns a feasible $a^{\mathrm{safe}}$ (nearest safe action, or a conservative climb/turn). This is runtime assurance, not a substitute for CPO-style training constraints \citep{achiam2017cpo}, which may still be used during learning.
+
+\paragraph{Explainability layer.}
+Build a trace: selected maneuver; top-$k$ causal features (closing UAV identity, TTC, shield fire); confidence; one counterfactual (``if UAV-$j$ were not closing, hold would remain feasible'').
+
+\paragraph{HITL layer.}
+If $C_i<\tau_h$, set $I_i=1$ and present the trace. The operator may accept, override, or timeout (default: shield action).
+
+\paragraph{Execution layer.}
+Apply $a_i$; receive $r_i$; store $(o,a,r,o',E,C,I,\mathbf{1}_{\mathrm{shield}})$ for training and audit.
+
+\section{Mathematical formulation}
+\label{sec:math}
+
+\subsection{Dec-POMDP}
+The cooperative problem is a Dec-POMDP \citep{oliehoek2016decpomdp}
+\[
+M=\langle \mathcal{I}, S, \{A_i\}, T, \{R_i\}, \{\Omega_i\}, O, \gamma\rangle.
+\]
+$S$ is the joint physical state; $A_i$ is agent $i$'s discrete (or discretized) action set; $T(s'\mid s,a)$ is the transition kernel including noise; $\Omega_i$ observations; $O$ the observation kernel; $\gamma\in(0,1)$ the discount.
+
+\paragraph{State.}
+\[
+s_i=[x_i,y_i,z_i,v_i,\theta_i,\phi_i,\psi_i,g_i],\qquad
+s=(s_1,\ldots,s_n,s_{\mathrm{env}}).
+\]
+$g_i$ is the current goal waypoint; $s_{\mathrm{env}}$ holds obstacles and wind.
+
+\paragraph{Observation.}
+\[
+o_i=[s_i^{\mathrm{noisy}},\, N_i,\, C_i^{\mathrm{comm}},\, U_i],
+\]
+where $N_i$ is a padded neighbor tensor, $C_i^{\mathrm{comm}}$ are link flags, and $U_i$ summarizes uncertainty (noise std, packet-loss estimate).
+
+\paragraph{Actions.}
+A compact discrete set is used in the reference implementation (hold, accelerate, decelerate, yaw $\pm$, climb, descend, and composite maneuvers). Continuous $\Delta v$ and $\Delta \psi$ can replace this set when using MADDPG/SAC.
+
+\paragraph{Collision risk.}
+For pair $(i,j)$,
+\[
+d_{ij}=\|p_i-p_j\|,\quad
+\mathrm{TTC}_{ij}=\begin{cases}
+\dfrac{-\langle p_j-p_i,\, v_j-v_i\rangle}{\|v_j-v_i\|^2}, & \text{if closing},\\
++\infty, & \text{otherwise}.
+\end{cases}
+\]
+A scalar risk used in rewards is
+\[
+\rho_{ij}=\exp(-d_{ij}/d_{\mathrm{near}})+\mathbf{1}[\mathrm{TTC}_{ij}<T_h]\frac{T_h-\mathrm{TTC}_{ij}}{T_h}.
+\]
+
+\paragraph{Reward.}
+\[
+R_i=w_s R^{\mathrm{s}}_i+w_c R^{\mathrm{c}}_i+w_e R^{\mathrm{e}}_i+w_r R^{\mathrm{r}}_i+w_x R^{\mathrm{x}}_i.
+\]
+$R^{\mathrm{s}}$ penalizes $d_{ij}<d_{\min}$ and near-misses; $R^{\mathrm{c}}$ rewards resolved conflicts (e.g., reduction in number of pairs with $\mathrm{TTC}<T_h$); $R^{\mathrm{e}}$ is progress to goal minus path-length/energy proxies; $R^{\mathrm{r}}$ penalizes predicted $\rho_{ij}$; $R^{\mathrm{x}}$ is a small penalty on explanation length or shield-churn to discourage chatter. Weights are hyperparameters, not data-derived claims.
+
+\paragraph{Belief and confidence.}
+Let $\ell_i(a)$ be actor logits or heuristic utilities. $B_i(a\mid o_i)=\mathrm{softmax}(\ell_i/\tau)$.
+\[
+C_i=\mathrm{clip}_{[0,1]}\big(\alpha_1(1-H(B_i)/\log|A|)+\alpha_2(1-\hat{p}_{\mathrm{loss}})+\alpha_3\frac{1}{1+\sigma_{\mathrm{pos}}}+\alpha_4 \xi_i\big),
+\]
+where $H$ is Shannon entropy and $\xi_i$ measures agreement between the predicted next separation under $a$ and a short ensemble of noisy rollouts (prediction consistency).
+
+\paragraph{Safety shield.}
+Let $\mathrm{Safe}_i(o_i)=\{a\in A_i:\ \hat{d}_{ij}(\tau;a)\ge d_{\min}\ \forall j,\ \forall \tau\le H\Delta t\}$.
+\[
+\sigma_i(a,o_i)=\begin{cases}
+a, & a\in\mathrm{Safe}_i(o_i),\\
+\arg\max_{a'\in\mathrm{Safe}_i(o_i)} \hat{d}_{\min}(a'), & \text{otherwise (or a reserved conservative action if Safe is empty)}.
+\end{cases}
+\]
+Empty $\mathrm{Safe}$ is a residual risk event: log, climb/stop if modeled, and raise $I_i=1$.
+
+\paragraph{HITL.}
+\[
+I_i=\mathbf{1}[C_i<\tau_h].
+\]
+
+\section{Proposed algorithm: ESAM-D}
+\label{sec:alg}
+
+\begin{algorithm}[t]
+\caption{ESAM-D (inference step for agent $i$)}
+\label{alg:infer}
+\begin{algorithmic}[1]
+\Require local $o_i$, policy $\pi_{\theta_i}$, shield $\sigma_i$, threshold $\tau_h$
+\State Detect neighbors; compute risk features
+\State $B_i\leftarrow \mathrm{softmax}(\ell_i(o_i))$
+\State $C_i\leftarrow f(B_i,U_i)$
+\State $a^{\mathrm{raw}}\sim \pi_{\theta_i}(\cdot\mid o_i)$ \Comment{or $\arg\max$}
+\State $a\leftarrow \sigma_i(a^{\mathrm{raw}},o_i)$
+\State $E_i\leftarrow \mathrm{Explain}(o_i,a^{\mathrm{raw}},a,B_i,C_i)$
+\If{$C_i<\tau_h$}
+  \State $I_i\leftarrow 1$; display $(a,E_i,C_i)$; $a\leftarrow$ operator or timeout default
+\Else
+  \State $I_i\leftarrow 0$
+\EndIf
+\State Execute $a$; observe $r_i,o_i'$
+\State Append transition and audit tuple to buffers
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Training procedure (CTDE).}
+Roll out decentralized actors with the shield \emph{on} (recommended) so that the policy learns in the shielded MDP, which preserves convergence conditions discussed for shields \citep{alshiekh2018shield}. Update MAPPO-style clipped surrogates with a centralized critic $V_\phi(s)$ or counterfactual critic \citep{yu2022mappo,foerster2018coma}. Optionally add a CPO-like cost for empirical violation rate \citep{achiam2017cpo} as a soft complement to $\sigma$.
+
+\paragraph{Time complexity (inference, $n$ agents, $k=|A|$, $H$ horizon, $m$ neighbors).}
+Neighbor listing $\mathcal{O}(n^2)$ naive or $\mathcal{O}(n\log n)$ with a spatial hash. Per agent, shield evaluation $\mathcal{O}(k\, m\, H)$. Explanation $\mathcal{O}(m+k)$. Actor forward pass $\mathcal{O}(P)$ in parameter count $P$. Dominant term in dense traffic: $\mathcal{O}(n^2 + n k m H + nP)$.
+
+\paragraph{Space complexity.}
+Policy/critic parameters $P$; replay/on-policy buffer $\mathcal{O}(B\cdot \dim o)$; per-step audit log $\mathcal{O}(n)$.
+
+A reference kinematic implementation of inference (heuristic actor stand-in, shield, explanations, HITL flag) is provided in \texttt{experiments/}.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig04_pipeline.pdf}
+\caption{ESAM-D inference pipeline: observe, form beliefs, sample a policy action, apply the safety shield, generate an explanation, optionally query a human, then execute.}
+\label{fig:pipe}
+\end{figure}
+
+\section{Explainability framework}
+\label{sec:xai}
+
+For each executed decision the module emits a fixed schema:
+
+\begin{quote}
+\small
+\textbf{Decision:} climb (example).\\
+\textbf{Reason:} UAV-03 is a right-side closer with decreasing $d_{ij}$; $\mathrm{TTC}$ below $T_h$; the raw policy action failed the predicted $d_{\min}$ test; the alternative altitude command maximizes predicted $\hat{d}_{\min}$ among feasible actions.\\
+\textbf{Confidence:} $C_i$ (e.g., displayed to two decimals).\\
+\textbf{Counterfactual:} If UAV-03 were not on a closing geometry, maintaining altitude would remain feasible.
+\end{quote}
+
+Generation is rule-structured over the same tensors used by $\sigma$ and $B_i$: identity of the minimizing pair, TTC, whether the shield fired, and the top action-probability gap. This is an \emph{intrinsic, model-based} explanation of the safety-aware stack, optionally supplemented by Kernel SHAP on the actor logits when compute allows \citep{lundberg2017shap}. Faithfulness is defined as agreement between stated causes and (i)~shield predicates and (ii)~finite differences of $\ell_i$ under ablation of the cited neighbor. Latency is the wall-clock time of \texttt{Explain}($\cdot$). Completeness is the fraction of shield-fire events that mention the offending pair.
+
+\section{Human-in-the-loop mechanism}
+\label{sec:hitl}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig08_hitl.pdf}
+\caption{Confidence-guided human-in-the-loop gate. Intervention is requested when $C_i<\tau_h$; the operator sees action, threats, confidence, and a counterfactual.}
+\label{fig:hitl}
+\end{figure}
+
+When $I_i=1$, the operator display contains: recommended $a^{\mathrm{safe}}$, raw $a^{\mathrm{raw}}$ if different, neighbor tracks, $C_i$, $E_i$, and time remaining $T_h$. Override replaces $a_i$ for that step; the tuple is stored with a human flag for optional imitation or constraint-loss terms. Trust is \emph{not} claimed from $C_i$ alone; a future user study should measure calibrated trust, NASA-TLX (or equivalent) workload, and override quality. In simulation, a privileged operator heuristic stands in for RQ5 until humans are recruited (ethics: not a human-subjects study in this manuscript).
+
+\section{Experimental methodology}
+\label{sec:exp}
+
+\paragraph{Status.}
+This section is a \textbf{reproducible protocol}. The accompanying code runs a kinematic environment, baselines, shield, and explanation traces. It does \textbf{not} complete MAPPO training in AirSim.
+
+\paragraph{Tools and roles.}
+\begin{itemize}
+\item \textbf{Python / NumPy:} kinematic Dec-POMDP and metrics (this repository).
+\item \textbf{PyTorch:} intended MAPPO/MADDPG learners (optional dependency).
+\item \textbf{Gymnasium / PettingZoo:} standard MARL API wrapping \citep{terry2021pettingzoo}.
+\item \textbf{AirSim:} high-fidelity vehicle rendering and simple physics when moving beyond kinematics \citep{shah2018airsim}.
+\item \textbf{ROS/ROS2:} onboard software integration and MAVLink bridging.
+\item \textbf{NS-3 (optional):} packet-level communication impairments beyond i.i.d.\ loss.
+\end{itemize}
+
+\paragraph{Scenarios.}
+(S1) two-UAV head-on; (S2) four-UAV random crossing; (S3) high-density ($\ge 8$ UAVs); (S4) dynamic obstacles; (S5) $p_{\mathrm{loss}}>0$; (S6) sensor noise; (S7) star/multi-conflict; (S8) HITL-enabled with $\tau_h$.
+
+\section{Baseline algorithms}
+\label{sec:base}
+
+Baselines are chosen because they instantiate distinct hypotheses, not to inflate a table: (B1) right-of-way / climb-turn \emph{rule-based} deconfliction \citep{yang2024indepth}; (B2) A$^*$ on a static occupancy snapshot \citep{hart1968astar}---unfair in fully dynamic scenes, included as a planning reference; (B3) RRT in the same snapshot \citep{lavalle1998rrt}; (B4) VO/ORCA-style velocity selection \citep{fiorini1998vo,vandenberg2011orca}; (B5) independent DQN/PPO \citep{mnih2015human,schulman2017ppo}; (B6) MADDPG \citep{lowe2017maddpg}; (B7) MAPPO \citep{yu2022mappo}; (B8) CPO or cost-shaped safe RL without an explicit shield \citep{achiam2017cpo}; (B9) MARL without explanations; (B10) MARL without $\sigma$. Primary scientific contrasts: B1 vs.\ ESAM-D (learning+agency), B7 vs.\ ESAM-D (shield+XAI+HITL increment), B10 vs.\ ESAM-D (value of $\sigma$).
+
+\section{Evaluation metrics}
+\label{sec:met}
+
+\textbf{Safety:} collision rate, near-miss rate ($d_{\mathrm{near}}$), minimum separation, TTC distribution, shield-detected violations. \textbf{Performance:} success (all goals), mission time, path length, energy proxy $\sum \|a\|^2$, decision latency. \textbf{Coordination:} time until all $\mathrm{TTC}_{ij}>T_h$, extra delay vs.\ unconstrained, communication bytes. \textbf{Robustness:} the same metrics under (S5)--(S6) and agent dropout. \textbf{Explainability:} explanation latency, completeness, consistency (identical $o$ $\Rightarrow$ similar $E$), faithfulness proxy (neighbor ablation), optional human comprehension scores. \textbf{HITL:} intervention frequency, simulated response delay, override success, workload proxy (alerts per minute).
+
+\section{Ablation study}
+\label{sec:abl}
+
+(A0) full stack; (A1) no XAI (silent policy); (A2) no shield; (A3) no belief, uniform $B_i$; (A4) no $C_i$ (never/always interrupt); (A5) no HITL; (A6) MAPPO only. A1 tests whether explanations change control (they should not, unless $R^{\mathrm{x}}$ is active). A2 tests hard safety. A3--A4 test uncertainty. A5 tests operator gating. A6 is the MARL backbone.
+
+\section{Results}
+\label{sec:res}
+
+\textbf{No experimental campaign results are reported.} Tables~\ref{tab:sim}--\ref{tab:ablate} are \emph{templates}. Filling them with invented means, percentages, or $p$-values would be scientific misconduct. After a multi-seed study, authors should report mean $\pm$ std, 95\% confidence intervals, and tests as in Section~\ref{sec:stats}. Pipeline smoke tests exist only under \texttt{experiments/outputs/} and are explicitly excluded from this section.
+
+\begin{table}[h]
+\centering
+\caption{Simulation parameters (reference kinematic configuration; not an optimized operating point).}
+\label{tab:sim}
+\begin{tabular}{lc}
+\toprule
+Parameter & Value \\
+\midrule
+$\Delta t$ & $0.1\,\mathrm{s}$ \\
+Episode horizon & $400$ steps \\
+World box & $200\times 200\times 80\,\mathrm{m}$ \\
+$d_{\min}$, $d_{\mathrm{near}}$ & $8\,\mathrm{m}$, $16\,\mathrm{m}$ \\
+$T_h$ (TTC horizon) & $8\,\mathrm{s}$ \\
+$v_{\max}$, climb limit & $12\,\mathrm{m/s}$, $4\,\mathrm{m/s}$ \\
+$R_c$ & $60\,\mathrm{m}$ \\
+$\tau_h$ & $0.55$ (to be calibrated) \\
+Intended evaluation seeds & $10$ independent seeds (protocol) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Template: comparison with baselines (mean $\pm$ std over seeds). Cells remain empty until the campaign is run.}
+\label{tab:cmp}
+\begin{tabular}{lcccc}
+\toprule
+Method & Success $\uparrow$ & Collisions $\downarrow$ & Min sep.\ $\uparrow$ & Latency $\downarrow$ \\
+\midrule
+Rule-based & --- & --- & --- & --- \\
+ORCA/VO & --- & --- & --- & --- \\
+Independent PPO & --- & --- & --- & --- \\
+MADDPG & --- & --- & --- & --- \\
+MAPPO & --- & --- & --- & --- \\
+MAPPO+CPO-style cost & --- & --- & --- & --- \\
+ESAM-D (proposed) & --- & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Template: safety performance by scenario.}
+\label{tab:safe}
+\begin{tabular}{lccc}
+\toprule
+Scenario & Collision rate & Near-miss rate & Min $d_{ij}$ \\
+\midrule
+S1--S8 & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Template: computational performance.}
+\label{tab:cpu}
+\begin{tabular}{lcc}
+\toprule
+Component & Mean latency (ms) & Notes \\
+\midrule
+Actor & --- & \\
+Shield & --- & \\
+Explain & --- & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Template: explainability metrics.}
+\label{tab:xai}
+\begin{tabular}{lcccc}
+\toprule
+Setting & Latency & Completeness & Consistency & Faithfulness \\
+\midrule
+Full XAI & --- & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Template: ablation study.}
+\label{tab:ablate}
+\begin{tabular}{lccc}
+\toprule
+Variant & Safety & Success & Interventions \\
+\midrule
+A0--A6 & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Statistical validation}
+\label{sec:stats}
+
+MARL is seed-sensitive \citep{yu2022mappo}. A credible study must: fix a seed list; report mean and standard deviation; compute $t$- or Mann--Whitney intervals as appropriate; pre-register the primary metric (e.g., collision rate on S7); control family-wise error if many scenarios are tested; and publish learning curves. Effect sizes (e.g., Cliffs' $\delta$ or Cohen's $d$ on a pre-specified contrast) should accompany $p$-values. Without this, ``MARL improved safety'' is anecdotal.
+
+\section{Discussion}
+\label{sec:disc}
+
+Interpretation in this manuscript is architectural, not empirical. Relative to rule/ORCA methods, ESAM-D is designed to adapt when neighbors are learning and when information is missing---at the cost of training burden and weaker a priori guarantees. Relative to bare MAPPO, the shield shifts failures from hard collisions toward extra path length and shield-churn; whether that trade-off is acceptable is an experimental question. Explainability adds latency; the design keeps \texttt{Explain} linear in neighbors so that XAI is not a SHAP-only path. Communication loss should depress $C_i$ and increase $I_i$, which is a testable robustness signature. Scalability is limited by $\mathcal{O}(n^2)$ naive sensing; graph attention as in \citet{zhang2026hgmarl} is a compatible upgrade. None of these statements is a measured finding of the present text.
+
+\section{Threats to validity}
+\label{sec:threats}
+
+\textbf{Internal:} kinematic truth, seed sets, and $\tau_h$ can dominate outcomes; shield horizon $H$ can hide collisions beyond $H\Delta t$. \textbf{External:} sim-to-real gap (aerodynamics, GNSS, downwash, visual tracking). \textbf{Construct:} token-level explanation metrics may not equal operator understanding \citep{miller2019explanation,langer2021xai}. \textbf{Reproducibility:} depends on releasing seeds, configs, and code (this repository's kinematic layer is a start).
+
+\section{Limitations}
+\label{sec:lim}
+
+The work is simulation-oriented; no flight-test is reported. The shield's guarantees are relative to its predictor, not to the physical vehicle. Discrete actions under-represent continuous inner-loop control. HITL evaluation is specified, not conducted with humans. Certification (e.g., DAL arguments, DO-178C, aviation authorities) is out of scope. Generalization to mixed manned/unmanned airspace and non-cooperative fast jets is not claimed. Agentic behavior here does not include open-ended tool use or natural-language mission negotiation.
+
+\section{Future work}
+\label{sec:fw}
+
+Hardware-in-the-loop and outdoor flights; digital twins of a specific vertiport; larger $n$ with graph MARL; 5G/6G models as in cooperative CDR studies \citep{li2022cooperative}; federated MARL \citep{ali2026benchmark}; tighter integration with temporal-logic shields; neuro-symbolic rules inside $\sigma$; causal XAI beyond local counterfactuals; adaptive $\tau_h$; and systematic sim-to-real.
+
+\section{Conclusion}
+\label{sec:conc}
+
+Tactical deconfliction among autonomous UAVs is a partially observable, safety-critical multi-agent problem in which purely geometric rules lack adaptivity and purely neural policies lack operational transparency. This paper presented X-AgentDeconflict and ESAM-D: a Dec-POMDP formulation, a CTDE learning path, a runtime separation shield, belief-based confidence, action-time explanations bound to executed commands, and confidence-gated human intervention. The evaluation design, baselines, metrics, and open kinematic implementation make the proposal testable. No numerical superiority is claimed in this manuscript. Completing the multi-seed MARL campaign, high-fidelity simulation, and---if humans are involved---an ethically approved user study is the necessary next step before any deployment argument.
+
+\section{Figure specifications}
+\label{sec:figs}
+
+Schematics for Figures~2, 4, and~8 are included under \texttt{manuscript/figures/}. Remaining figures are specified for production after the full campaign.
+
+\paragraph{Figure 1 --- Research motivation and problem definition.}
+Purpose: show growth of multi-UAV traffic vs.\ failure modes of rules and black-box RL. Components: traffic cartoon; icons for latency, loss, conflict. Caption: ``Safety-critical deconfliction sits between brittle rules and opaque policies.'' Demonstrates: problem framing.
+
+\paragraph{Figure 2 --- Overall X-AgentDeconflict architecture.}
+Purpose: layered stack. Components: eight layers and CTDE note. Caption: ``Information flows from environment through shielded, explained action back to learning.'' Demonstrates: system structure. \emph{(Rendered.)}
+
+\paragraph{Figure 3 --- Multi-agent UAV environment.}
+Purpose: 3-D encounter. Components: UAVs, goals, $d_{\min}$ bubbles, comm links. Caption: ``Local observations omit distant or dropped neighbors.'' Demonstrates: Dec-POMDP intuition.
+
+\paragraph{Figure 4 --- Agentic decision-making pipeline.}
+Purpose: ESAM-D tick. Caption: ``Observe--believe--propose--shield--explain--optional HITL--execute.'' \emph{(Rendered.)}
+
+\paragraph{Figure 5 --- MARL + safety shield.}
+Purpose: $\pi$ vs.\ $\sigma$. Caption: ``Only feasible actions reach the inner loop.''
+
+\paragraph{Figure 6 --- Belief and confidence.}
+Purpose: $B_i$, entropy, $C_i$ terms. Caption: ``Confidence aggregates epistemic and channel uncertainty.''
+
+\paragraph{Figure 7 --- Explainability pipeline.}
+Purpose: schema of $E_i$. Caption: ``Traces bind to the shielded action.''
+
+\paragraph{Figure 8 --- HITL mechanism.}
+Purpose: $C_i$ vs.\ $\tau_h$. \emph{(Rendered.)}
+
+\paragraph{Figure 9 --- Experimental setup.}
+Purpose: tool stack (Python, PettingZoo, optional AirSim/ROS).
+
+\paragraph{Figure 10 --- UAV deconfliction scenario.}
+Purpose: S1 and S7 geometries.
+
+\paragraph{Figures 11--13 --- Performance, ablation, trust.}
+Purpose: reserved for real campaign plots; not populated with synthetic curves.
+
+\section*{Statements and declarations}
+
+\paragraph{Funding.}
+The author received no specific funding for this work.
+
+\paragraph{Competing interests.}
+The author declares no competing interests.
+
+\paragraph{Author contributions.}
+D.K.G.\ conceived the architecture, wrote the manuscript, and implemented the kinematic reference software.
+
+\paragraph{Data availability.}
+No experimental datasets are reported. Scenario generators and metric templates are in the accompanying repository.
+
+\paragraph{Code availability.}
+Reference code is provided in \texttt{experiments/}.
+
+\paragraph{Ethics.}
+No human participants, identifiable data, or animal studies are reported. A future operator study would require institutional ethics review and informed consent.
+
+\paragraph{Use of AI tools.}
+Large language models were used to assist with drafting, structuring, and code scaffolding. Bibliographic records were checked against publisher metadata (including Crossref) for the cited works. The author remains accountable for the text, mathematics, and the absence of fabricated results.
+
+\appendix
+\section{Reproducibility protocol}
+\label{app:repro}
+
+\paragraph{Hardware (to be recorded on the training machine).}
+CPU/GPU model, RAM, CUDA version.
+
+\paragraph{Software.}
+Python 3.10+; NumPy (this snapshot ran with NumPy 2.x); matplotlib for schematics; optional PyTorch, Gymnasium, PettingZoo, AirSim, ROS2.
+
+\paragraph{Hyperparameters (MAPPO training---intended, not tuned here).}
+Follow \citet{yu2022mappo} as a starting point: clipping $\epsilon=0.2$, GAE $\lambda=0.95$, $\gamma=0.99$, actor/critic MLPs (e.g., $128$--$128$), Adam learning rates on the order of $10^{-4}$ to $5\cdot 10^{-4}$, batch size equal to rollout length $\times$ parallel environments, $10$ evaluation seeds. Record the exact YAML in the campaign repository.
+
+\paragraph{Evaluation protocol.}
+For each method $\times$ scenario $\times$ seed, $N_{\mathrm{ep}}$ rollouts (protocol suggestion: $50$). Primary safety metric: collisions per episode on S7. Secondary: success, min separation, explanation latency. Do not cherry-pick seeds.
+
+\bibliography{references}
+
+\end{document}

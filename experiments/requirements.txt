@@ -1,0 +1,6 @@
+numpy>=1.24
+matplotlib>=3.7
+# Optional for full MARL training (not required for the kinematic simulator or rule-based baselines):
+# torch>=2.1
+# gymnasium>=0.29
+# pettingzoo>=1.24
