@@ -1,0 +1,2 @@
+The file smoke_metrics.csv is a pipeline demonstration only.
+Do not copy these numbers into the paper as experimental findings.

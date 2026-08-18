@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+experiments/outputs/smoke_metrics.csv
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.toc
