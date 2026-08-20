@@ -1,0 +1,2 @@
+method,scenario,n_runs,success_rate_mean,success_rate_std,collision_rate_mean,collision_rate_std,near_miss_mean,min_sep_mean,mission_time_mean,latency_ms_mean,ci95_low,ci95_high
+TO_BE_FILLED_AFTER_FULL_CAMPAIGN,,,,,,,,,,,,

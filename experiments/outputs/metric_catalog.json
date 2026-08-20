@@ -1,0 +1,39 @@
+{
+  "safety": [
+    "collision_rate",
+    "near_miss_rate",
+    "min_separation",
+    "ttc",
+    "safety_violations"
+  ],
+  "performance": [
+    "success_rate",
+    "mission_time",
+    "path_length",
+    "energy_proxy",
+    "latency"
+  ],
+  "coordination": [
+    "conflict_resolution_time",
+    "coordination_efficiency",
+    "comm_overhead"
+  ],
+  "robustness": [
+    "noise",
+    "packet_loss",
+    "agent_failure",
+    "env_shift"
+  ],
+  "explainability": [
+    "explanation_latency",
+    "completeness",
+    "consistency",
+    "faithfulness_proxy"
+  ],
+  "hitl": [
+    "intervention_frequency",
+    "response_time",
+    "override_success",
+    "workload_proxy"
+  ]
+}
